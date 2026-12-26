@@ -98,7 +98,7 @@ const hideTip=()=>{clearTimeout(holdTimer);$('tip').hidden=true};
 function render(){
  hideTip();
  page=Math.max(0,Math.min(page,total()-1));
- const {layout,slots}=draft.doc,used=new Set();
+ const {layout,slots}=draft.doc,used=new Set(),placed=new Set();
  $('view').replaceChildren(...pagesFor(page).map(p=>{
   const box=document.createElement('section');box.className='pg';
   box.style.maxWidth=`calc(min(600px,60vh)*${phone?3:layout.columns}/3)`;
@@ -113,7 +113,7 @@ function render(){
    b.onpointermove=e=>{if(e.pointerType!=='mouse'&&holdAt&&Math.hypot(e.clientX-holdAt[0],e.clientY-holdAt[1])>10)clearTimeout(holdTimer)};
    b.onpointerup=b.onpointercancel=()=>clearTimeout(holdTimer);b.oncontextmenu=e=>e.preventDefault();b.onfocus=()=>{if(b.matches(':focus-visible'))showTip(b,s)};b.onblur=hideTip;b.setAttribute('aria-label',name);
    const u=s.assetId&&url(s.assetId);
-   if(u){used.add(s.assetId);const i=new Image();i.src=u;i.alt='';const id=s.assetId;i.style.objectFit=shapes.get(id)?'cover':s.fit;i.onload=()=>{shapes.set(id,cardShaped(i));if(shapes.get(id))i.style.objectFit='cover'};b.append(i)}
+   if(u){used.add(s.assetId);const id=s.assetId,i=placed.has(id)?image(id).cloneNode():image(id);placed.add(id);i.style.objectFit=shapes.get(id)?'cover':s.fit;i.onload=()=>{shapes.set(id,cardShaped(i));if(shapes.get(id))i.style.objectFit='cover'};b.append(i)}
    else{const t=document.createElement('span');t.textContent=name;b.append(t)}
    b.onclick=()=>{if(held){held=false;return}if(!sel||sel===s.id||auto){sel=sel===s.id?null:s.id;auto=false;render()}else swap(sel,s.id)};
    b.ondragover=e=>{e.preventDefault();b.classList.add('over')};b.ondragleave=()=>b.classList.remove('over');
@@ -122,7 +122,10 @@ function render(){
   box.append(g);return box}));
  // Release pictures that are far from the open pages
  const near=new Set(slots.slice(Math.max(0,(page-3)*per()),(page+4)*per()).map(s=>s.assetId));
- for(const [id,u] of urls)if(!near.has(id)&&!used.has(id)){URL.revokeObjectURL(u);urls.delete(id)}
+ for(const [id,u] of urls)if(!near.has(id)&&!used.has(id)){URL.revokeObjectURL(u);urls.delete(id);warm.delete(id)}
+ const [back,ahead]=narrow.matches?[1,2]:[2,3],soon=slots.slice(Math.max(0,(page-back)*per()),(page+ahead+1)*per());
+ const keep=new Set(soon.map(s=>s.assetId));for(const id of warm.keys())if(!keep.has(id)&&!used.has(id))warm.delete(id);
+ for(const id of keep)if(id&&blobs.has(id)&&!warm.has(id)){const i=image(id);i.decode().then(()=>shapes.set(id,cardShaped(i))).catch(()=>{})}
  $('page').value=page+1;$('total').textContent=total();$('grid').value=layout.columns+'x'+layout.rows;
  $('undo').disabled=!undo;
  const shown=pagesFor(page).filter(p=>p!==null);$('prev').disabled=shown[0]===0;$('next').disabled=shown.at(-1)>=total()-1;
@@ -131,7 +134,9 @@ function render(){
  status();
 }
 const cardShaped=i=>Math.abs(i.naturalWidth/i.naturalHeight*88/63-1)<.06;
-const shapes=new Map();
+const shapes=new Map(),warm=new Map();
+// One ready-to-show image per picture, kept while its page is close
+function image(id){let i=warm.get(id);if(!i){i=new Image();i.alt='';i.decoding='sync';i.src=url(id);warm.set(id,i)}return i}
 const title=s=>s.label||(s.dex?'#'+String(s.dex).padStart(4,'0'):'Empty');
 
 function renderBar(){
@@ -293,7 +298,7 @@ async function openNow(file){
  reset(next,found);render();
 }
 function reset(next,found=new Map()){
- for(const u of urls.values())URL.revokeObjectURL(u);urls.clear();blobs.clear();
+ for(const u of urls.values())URL.revokeObjectURL(u);urls.clear();warm.clear();blobs.clear();
  found.forEach((b,id)=>blobs.set(id,b));draft=next;undo=sel=null;page=0;
 }
 
