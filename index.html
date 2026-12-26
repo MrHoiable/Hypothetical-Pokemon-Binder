@@ -29,6 +29,7 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 @media (max-width:800px),(pointer:coarse){#nav{display:flex}}
 #pbox{min-height:90px;border:2px dashed #7cc4ff;border-radius:8px;padding:10px;overflow:hidden}
 #pbox img{max-width:100%;max-height:120px}
+@media (max-height:500px){#bar{position:static}}
 </style></head><body>
 <header>
 <button id="prev">Previous</button><span>Page <input id="page" inputmode="numeric" aria-label="Page"> of <b id="total"></b></span><button id="next">Next</button>
@@ -56,7 +57,7 @@ const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no
 let pending=0,saveFail=false,busy=false;
 const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error)});
 async function write(fn){const t=db.transaction('kv','readwrite');try{fn(t.objectStore('kv'))}catch(e){t.abort();throw e}await done(t)}
-function lock(on){busy=on;if(on)hideTip();for(const e of document.querySelectorAll('header,#bar,#view'))e.inert=on}
+function lock(on){busy=on;if(on)hideTip();for(const e of document.querySelectorAll('header,#bar,#view,#nav'))e.inert=on}
 async function locked(fn){if(busy)return;lock(true);try{await fn()}finally{lock(false);render()}}
 async function persist(){if(!db)return;pending++;try{await write(s=>s.put(draft,'draft'));saveFail=false}catch{saveFail=true}pending--;status()}
 const used=()=>new Set(draft.doc.slots.map(s=>s.assetId).filter(Boolean));
@@ -92,7 +93,8 @@ function pagesFor(p){if(narrow.matches)return[p];if(p===0)return[null,0];const l
 function showTip(el,s){if(!s.note?.trim())return;const t=$('tip');t.textContent=title(s)+'\n'+s.note;t.hidden=false;t.style.left=t.style.top='0px';
  const r=el.getBoundingClientRect(),h=t.offsetHeight;
  t.style.left=Math.max(4,Math.min(r.left,innerWidth-t.offsetWidth-4))+'px';t.style.top=Math.max(4,Math.min(r.top>h+8?r.top-h-4:r.bottom+4,innerHeight-h-4))+'px'}
-const hideTip=()=>$('tip').hidden=true;
+let holdTimer,holdAt;
+const hideTip=()=>{clearTimeout(holdTimer);$('tip').hidden=true};
 function render(){
  hideTip();
  page=Math.max(0,Math.min(page,total()-1));
@@ -105,12 +107,13 @@ function render(){
   const g=document.createElement('div');g.className='grid';g.style.gridTemplateColumns=`repeat(${phone?3:layout.columns},minmax(0,1fr))`;
   for(const s of slots.slice(p*per(),(p+1)*per())){
    const b=document.createElement('button');b.className='pk'+(s.id===sel?' sel':'');
-   const name=title(s);b.dataset.id=s.id;b.onpointerenter=e=>{if(e.pointerType==='mouse')showTip(b,s)};b.onpointerleave=e=>{clearTimeout(timer);if(e.pointerType==='mouse')hideTip()};
-   let timer,held=false;
-   b.onpointerdown=e=>{held=false;if(e.pointerType!=='mouse'&&s.note?.trim())timer=setTimeout(()=>{held=true;showTip(b,s)},450)};
-   b.onpointerup=b.onpointercancel=()=>clearTimeout(timer);b.oncontextmenu=e=>e.preventDefault();b.onfocus=()=>{if(b.matches(':focus-visible'))showTip(b,s)};b.onblur=hideTip;b.setAttribute('aria-label',name);
+   const name=title(s);b.dataset.id=s.id;b.onpointerenter=e=>{if(e.pointerType==='mouse')showTip(b,s)};b.onpointerleave=e=>{clearTimeout(holdTimer);if(e.pointerType==='mouse')hideTip()};
+   let held=false;
+   b.onpointerdown=e=>{held=false;if(e.pointerType!=='mouse'&&s.note?.trim()){holdAt=[e.clientX,e.clientY];holdTimer=setTimeout(()=>{held=true;showTip(b,s)},450)}};
+   b.onpointermove=e=>{if(e.pointerType!=='mouse'&&holdAt&&Math.hypot(e.clientX-holdAt[0],e.clientY-holdAt[1])>10)clearTimeout(holdTimer)};
+   b.onpointerup=b.onpointercancel=()=>clearTimeout(holdTimer);b.oncontextmenu=e=>e.preventDefault();b.onfocus=()=>{if(b.matches(':focus-visible'))showTip(b,s)};b.onblur=hideTip;b.setAttribute('aria-label',name);
    const u=s.assetId&&url(s.assetId);
-   if(u){used.add(s.assetId);const i=new Image();i.src=u;i.alt='';i.style.objectFit=s.fit;i.onload=()=>{if(cardShaped(i))i.style.objectFit='cover'};b.append(i)}
+   if(u){used.add(s.assetId);const i=new Image();i.src=u;i.alt='';const id=s.assetId;i.style.objectFit=shapes.get(id)?'cover':s.fit;i.onload=()=>{shapes.set(id,cardShaped(i));if(shapes.get(id))i.style.objectFit='cover'};b.append(i)}
    else{const t=document.createElement('span');t.textContent=name;b.append(t)}
    b.onclick=()=>{if(held){held=false;return}if(!sel||sel===s.id||auto){sel=sel===s.id?null:s.id;auto=false;render()}else swap(sel,s.id)};
    b.ondragover=e=>{e.preventDefault();b.classList.add('over')};b.ondragleave=()=>b.classList.remove('over');
@@ -124,10 +127,11 @@ function render(){
  $('undo').disabled=!undo;
  const shown=pagesFor(page).filter(p=>p!==null);$('prev').disabled=shown[0]===0;$('next').disabled=shown.at(-1)>=total()-1;
  renderBar();
- $('prev2').disabled=$('prev').disabled;$('next2').disabled=$('next').disabled;$('at').textContent=`Page ${page+1} of ${total()}`;
+ $('prev2').disabled=$('prev').disabled;$('next2').disabled=$('next').disabled;$('at').textContent=(shown.length>1?`Pages ${shown[0]+1}–${shown[1]+1}`:`Page ${shown[0]+1}`)+` of ${total()}`;
  status();
 }
 const cardShaped=i=>Math.abs(i.naturalWidth/i.naturalHeight*88/63-1)<.06;
+const shapes=new Map();
 const title=s=>s.label||(s.dex?'#'+String(s.dex).padStart(4,'0'):'Empty');
 
 function renderBar(){
@@ -144,8 +148,9 @@ function renderBar(){
  bar.replaceChildren(where,n,note,btn(s.assetId?'Replace picture':'Add picture',()=>$('imgIn').click()));
  const fit=btn(s.fit==='cover'?'Show whole picture':'Fill pocket',()=>change(()=>s.fit=s.fit==='cover'?'contain':'cover'));fit.hidden=true;
  const src=s.assetId&&url(s.assetId);
- if(src){const probe=new Image();probe.onload=()=>fit.hidden=cardShaped(probe);probe.src=src}
- if(s.assetId)bar.append(fit,btn('Remove picture',()=>change(()=>{s.assetId=null;delete s.note})));
+ if(shapes.has(s.assetId))fit.hidden=shapes.get(s.assetId);
+ else if(src){const probe=new Image();probe.onload=()=>fit.hidden=cardShaped(probe);probe.src=src}
+ if(s.assetId)bar.append(fit,btn('Remove picture',()=>change(()=>{s.assetId=null;s.fit='contain';delete s.note})));
  if(matchMedia('(pointer:coarse)').matches)bar.append(btn('Take photo',()=>$('camIn').click()));
  if(navigator.clipboard?.read)bar.append(btn('Paste picture',()=>pastePicture(s.id)));
  if(!pagesFor(page).includes(at))bar.append(btn('Go to it',()=>{page=at;render()}));
@@ -186,17 +191,18 @@ async function addPicture(slotId,file){
 let pasteSlot=null;
 async function pastePicture(slotId){
  try{for(const item of await navigator.clipboard.read()){const type=item.types.find(t=>t.startsWith('image/'));if(type)return addImage(slotId,await item.getType(type))}}catch{}
+ if(sel!==slotId||busy)return;
  pasteSlot=slotId;$('pbox').textContent='';$('pmsg').textContent='';$('pdlg').showModal()
 }
-function useBoxPicture(file){$('pdlg').close();addImage(pasteSlot,file)}
+function useBoxPicture(file,to){if(!$('pdlg').open||pasteSlot!==to)return;$('pdlg').close();addImage(to,file)}
 const noPicture=()=>{$('pbox').textContent='';$('pmsg').textContent='No picture came through. Close this, save or screenshot the picture, then use Add picture.'};
 function boxPaste(e){
- e.stopPropagation();
+ e.stopPropagation();const to=pasteSlot;
  const f=[...e.clipboardData.files].find(f=>f.type.startsWith('image/'));
- if(f){e.preventDefault();return useBoxPicture(f)}
+ if(f){e.preventDefault();return useBoxPicture(f,to)}
  // some phones put the picture straight into the box instead
  setTimeout(async()=>{const img=$('pbox').querySelector('img');if(!img)return noPicture();
-  try{const blob=await(await fetch(img.src)).blob();if(!blob.type.startsWith('image/'))throw 0;useBoxPicture(blob)}catch{noPicture()}},100)
+  try{const blob=await(await fetch(img.src)).blob();if(!blob.type.startsWith('image/'))throw 0;useBoxPicture(blob,to)}catch{noPicture()}},100)
 }
 
 // Minimal uncompressed zip
@@ -303,14 +309,15 @@ $('pbox').addEventListener('paste',boxPaste);$('pclose').onclick=()=>$('pdlg').c
 $('camIn').onchange=$('imgIn').onchange;
 $('prev2').onclick=()=>turn(-1);$('next2').onclick=()=>turn(1);
 let from=null;
-$('view').addEventListener('touchstart',e=>{from=e.touches.length===1?e.touches[0]:null},{passive:true});
+$('view').addEventListener('touchstart',e=>{from=e.touches.length===1&&(visualViewport?.scale||1)<1.05?{clientX:e.touches[0].clientX,clientY:e.touches[0].clientY}:null},{passive:true});
 $('view').addEventListener('touchmove',e=>{if(!from)return;const t=e.touches[0];if(Math.abs(t.clientX-from.clientX)>Math.abs(t.clientY-from.clientY)&&e.cancelable)e.preventDefault()},{passive:false});
 $('view').addEventListener('touchend',e=>{if(!from)return;const t=e.changedTouches[0],dx=t.clientX-from.clientX,dy=t.clientY-from.clientY;from=null;
  if(Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(dy)&&!$(dx<0?'next':'prev').disabled)turn(dx<0?1:-1)});
+$('view').addEventListener('touchcancel',()=>from=null);
 $('fileIn').onchange=e=>{if(e.target.files[0])open(e.target.files[0]);e.target.value=''};
-addEventListener('paste',e=>{if(busy||/INPUT|SELECT/.test(e.target.tagName))return;const f=e.clipboardData.files[0];if(f&&sel)addImage(sel,f)});
+addEventListener('paste',e=>{if(busy||$('pdlg').open||/INPUT|SELECT/.test(e.target.tagName))return;const f=e.clipboardData.files[0];if(f&&sel)addImage(sel,f)});
 addEventListener('keydown',e=>{
- if(busy||$('ask').open)return;
+ if(busy||$('ask').open||$('pdlg').open)return;
  if(/INPUT|SELECT/.test(e.target.tagName))return;
  if(e.key==='ArrowLeft')turn(-1);else if(e.key==='ArrowRight')turn(1);
  else if(e.key==='Escape'){sel=null;render()}
