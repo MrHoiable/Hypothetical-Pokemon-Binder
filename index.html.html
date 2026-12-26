@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My 1025 Binder</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#14171f;color:#eef1f6;font:14px system-ui,sans-serif}
+header,#bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px;align-items:center;justify-content:center;background:#1e2330}
+#bar{background:#22304a;min-height:34px}
+button,select,input{font:inherit;color:inherit;background:#2b3344;border:1px solid #46516a;border-radius:6px;padding:6px 10px}
+button:disabled{opacity:.4}
+#page{width:56px}
+main{display:flex;gap:14px;justify-content:center;padding:14px}
+.pg{flex:1;max-width:min(600px,60vh);background:#0d0f15;border-radius:10px;padding:10px}
+.pg h2{font-size:12px;margin:0 0 8px;color:#9aa5bd;font-weight:400}
+.grid{display:grid;gap:6px}
+.pk{aspect-ratio:63/88;padding:0;overflow:hidden;min-width:0;border-style:dashed;position:relative}
+.pk img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.pk.over{outline:3px dashed #7cc4ff}dialog{background:#1e2330;color:#eef1f6;border:1px solid #46516a;border-radius:10px;max-width:360px}
+#tip{position:fixed;z-index:5;max-width:220px;background:#1e2330;border:1px solid #46516a;border-radius:6px;padding:6px 10px;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none}
+.pk.sel{outline:3px solid #ffcb3d}
+.pk span{pointer-events:none;display:block;font-size:11px;overflow-wrap:anywhere;color:#aab4ca}
+footer{text-align:center;color:#9aa5bd;padding:8px}
+</style></head><body>
+<header>
+<button id="prev">Previous</button><span>Page <input id="page" inputmode="numeric" aria-label="Page"> of <b id="total"></b></span><button id="next">Next</button>
+<select id="grid" aria-label="Pocket layout"><option value="3x3">9 pocket</option><option value="4x3">12 pocket</option><option value="4x4">16 pocket</option></select>
+<button id="undo">Undo</button><button id="save">Save binder file</button><button id="load">Open binder file</button><button id="clear">Clear draft</button>
+<input id="imgIn" type="file" accept="image/jpeg,image/png,image/webp" hidden><input id="fileIn" type="file" hidden>
+</header>
+<dialog id="ask"><p>Opening this file replaces the binder on screen, which may hold work the file does not have.</p><button id="bk">Download backup</button> <button id="go">Replace binder</button> <button id="no">Cancel</button></dialog>
+<div id="tip" hidden></div><div id="bar"></div><main id="view"></main><footer id="status"></footer>
+<script>
+const $=id=>document.getElementById(id);
+const hex=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>b.toString(16).padStart(2,'0')).join('');
+const fresh=()=>({dirty:false,doc:{schemaVersion:1,binder:{id:hex(16),title:'My Ideal 1025 Binder',saveId:hex(8),history:[]},layout:{columns:4,rows:3,singleFirstPage:true},assets:{},slots:Array.from({length:1025},(_,i)=>({id:'s_'+hex(6),kind:'pokemon',dex:i+1,label:'',assetId:null,fit:'contain'}))}});
+let draft=fresh(),page=0,sel=null,undo=null,db=null;
+const blobs=new Map(),urls=new Map(),narrow=matchMedia('(max-width:800px)');
+const per=()=>draft.doc.layout.columns*draft.doc.layout.rows;
+const total=()=>Math.ceil(draft.doc.slots.length/per());
+
+// Browser draft storage
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+let pending=0,saveFail=false,busy=false;
+const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error)});
+async function write(fn){const t=db.transaction('kv','readwrite');try{fn(t.objectStore('kv'))}catch(e){t.abort();throw e}await done(t)}
+function lock(on){busy=on;if(on)hideTip();for(const e of document.querySelectorAll('header,#bar,#view'))e.inert=on}
+async function locked(fn){if(busy)return;lock(true);try{await fn()}finally{lock(false);render()}}
+async function persist(){if(!db)return;pending++;try{await write(s=>s.put(draft,'draft'));saveFail=false}catch{saveFail=true}pending--;status()}
+const used=()=>new Set(draft.doc.slots.map(s=>s.assetId).filter(Boolean));
+// Only call when there is no undo step that could need an old picture
+async function prune(){const u=used(),assets=Object.fromEntries(Object.entries(draft.doc.assets).filter(([id])=>u.has(id)));
+ if(db)try{await write(t=>{t.getAllKeys().onsuccess=e=>e.target.result.forEach(k=>{if(k!=='draft'&&!u.has(k))t.delete(k)});t.put({...draft,doc:{...draft.doc,assets}},'draft')})}catch{saveFail=true;return}
+ draft.doc.assets=assets;for(const id of blobs.keys())if(!u.has(id))blobs.delete(id)}
+async function init(){
+ $('status').textContent='Loading your binder...';
+ try{const o=indexedDB.open('pokebinder',1);o.onupgradeneeded=()=>o.result.createObjectStore('kv');db=await req(o);
+  const s=db.transaction('kv').objectStore('kv'),[keys,vals]=await Promise.all([req(s.getAllKeys()),req(s.getAll())]);
+  const m=new Map(keys.map((k,i)=>[k,vals[i]]));
+  if(m.has('draft')){draft=m.get('draft');for(const id in draft.doc.assets)if(m.has(id))blobs.set(id,m.get(id));await prune()}
+ }catch{db=null}
+ render();
+}
+const snap=()=>structuredClone({slots:draft.doc.slots,layout:draft.doc.layout,dirty:draft.dirty,page});
+function status(){
+ const mb=[...used()].reduce((n,id)=>n+(blobs.get(id)?.size||0),0)/1e6;
+ $('status').textContent=(!db||saveFail?'WARNING: autosave is not working. Use Save binder file. ':'')+`${draft.dirty?'Changes not saved to a file':'No unsaved changes'}. Pictures: ${mb.toFixed(1)} MB.`;
+}
+
+function change(fn){
+ undo=snap();
+ fn();draft.dirty=true;persist();render();
+}
+
+function url(id){if(!urls.has(id)&&blobs.has(id))urls.set(id,URL.createObjectURL(blobs.get(id)));return urls.get(id)}
+// Spread 0 is page 1 alone on the right
+function pagesFor(p){if(narrow.matches)return[p];if(p===0)return[null,0];const l=p%2?p:p-1;return[l,l+1<total()?l+1:null]}
+
+// Hover box sits above the card (below if there is no room) so the artwork stays visible
+function showTip(el,s){if(!s.note?.trim())return;const t=$('tip');t.textContent=title(s)+'\n'+s.note;t.hidden=false;t.style.left=t.style.top='0px';
+ const r=el.getBoundingClientRect(),h=t.offsetHeight;
+ t.style.left=Math.max(4,Math.min(r.left,innerWidth-t.offsetWidth-4))+'px';t.style.top=Math.max(4,Math.min(r.top>h+8?r.top-h-4:r.bottom+4,innerHeight-h-4))+'px'}
+const hideTip=()=>$('tip').hidden=true;
+function render(){
+ hideTip();
+ page=Math.max(0,Math.min(page,total()-1));
+ const {layout,slots}=draft.doc,used=new Set();
+ $('view').replaceChildren(...pagesFor(page).map(p=>{
+  const box=document.createElement('section');box.className='pg';
+  const h=document.createElement('h2');h.textContent=p===null?'Inside cover':'Page '+(p+1);box.append(h);
+  if(p===null)return box;
+  const g=document.createElement('div');g.className='grid';g.style.gridTemplateColumns=`repeat(${layout.columns},minmax(0,1fr))`;
+  for(const s of slots.slice(p*per(),(p+1)*per())){
+   const b=document.createElement('button');b.className='pk'+(s.id===sel?' sel':'');
+   const name=title(s);b.dataset.id=s.id;b.onpointerenter=e=>{if(e.pointerType==='mouse')showTip(b,s)};b.onpointerleave=hideTip;b.onfocus=()=>{if(b.matches(':focus-visible'))showTip(b,s)};b.onblur=hideTip;b.setAttribute('aria-label',name);
+   const u=s.assetId&&url(s.assetId);
+   if(u){used.add(s.assetId);const i=new Image();i.src=u;i.alt='';i.style.objectFit=s.fit;b.append(i)}
+   else{const t=document.createElement('span');t.textContent=name;b.append(t)}
+   b.onclick=()=>{if(!sel||sel===s.id){sel=sel?null:s.id;render()}else swap(sel,s.id)};
+   b.ondragover=e=>{e.preventDefault();b.classList.add('over')};b.ondragleave=()=>b.classList.remove('over');
+   b.ondrop=e=>{e.preventDefault();b.classList.remove('over');const f=e.dataTransfer.files[0];f?addImage(s.id,f):alert('Save that picture to your computer first, then drag the saved file.')};
+   g.append(b)}
+  box.append(g);return box}));
+ // Release pictures that are far from the open pages
+ const near=new Set(slots.slice(Math.max(0,(page-3)*per()),(page+4)*per()).map(s=>s.assetId));
+ for(const [id,u] of urls)if(!near.has(id)&&!used.has(id)){URL.revokeObjectURL(u);urls.delete(id)}
+ $('page').value=page+1;$('total').textContent=total();$('grid').value=layout.columns+'x'+layout.rows;
+ $('undo').disabled=!undo;
+ const shown=pagesFor(page).filter(p=>p!==null);$('prev').disabled=shown[0]===0;$('next').disabled=shown.at(-1)>=total()-1;
+ renderBar();
+ status();
+}
+const title=s=>s.label||(s.dex?'#'+String(s.dex).padStart(4,'0'):'Empty');
+
+function renderBar(){
+ const bar=$('bar'),s=draft.doc.slots.find(x=>x.id===sel);
+ if(!s){bar.textContent='Click a pocket to add a picture or move it.';return}
+ const btn=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b};
+ const n=document.createElement('input');n.value=s.label;n.placeholder='Name';n.maxLength=60;
+ let last=null;const keep=f=>{if(last!==f){undo=snap();last=f;$('undo').disabled=false}};
+ n.oninput=()=>{keep('name');s.label=n.value;draft.dirty=true;persist();
+  const t=document.querySelector(`[data-id="${CSS.escape(s.id)}"] span`);if(t)t.textContent=title(s);document.querySelector(`[data-id="${CSS.escape(s.id)}"]`)?.setAttribute('aria-label',title(s));status()};
+ const at=Math.floor(draft.doc.slots.indexOf(s)/per()),where=document.createElement('b');where.textContent=`Selected ${s.dex?'#'+s.dex:''} on page ${at+1}`;
+ const note=document.createElement('input');note.value=s.note||'';note.placeholder='Note, e.g. illustrator';note.setAttribute('aria-label','Note');note.maxLength=200;note.size=30;
+  note.oninput=()=>{keep('note');s.note=note.value;draft.dirty=true;persist();status()};
+ bar.replaceChildren(where,n,note,btn(s.assetId?'Replace picture':'Add picture',()=>$('imgIn').click()));
+ if(s.assetId)bar.append(btn(s.fit==='cover'?'Show whole picture':'Fill pocket',()=>change(()=>s.fit=s.fit==='cover'?'contain':'cover')),btn('Remove picture',()=>change(()=>{s.assetId=null;delete s.note})));
+ if(!pagesFor(page).includes(at))bar.append(btn('Go to it',()=>{page=at;render()}));
+ bar.append(btn('Cancel',()=>{sel=null;render()}),'or click another pocket to swap');
+}
+
+function swap(a,b){change(()=>{const s=draft.doc.slots,i=s.findIndex(x=>x.id===a),j=s.findIndex(x=>x.id===b);[s[i],s[j]]=[s[j],s[i]];sel=null})}
+
+const probe=document.createElement('canvas');probe.width=probe.height=1;
+const webp=probe.toDataURL('image/webp').startsWith('data:image/webp');
+const addImage=(slotId,file)=>file&&locked(()=>addPicture(slotId,file));
+async function addPicture(slotId,file){
+ const owner=draft;let bmp;
+ try{
+  bmp=await createImageBitmap(file);
+  const k=Math.min(1,480/bmp.width,672/bmp.height),c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(bmp.width*k));c.height=Math.max(1,Math.round(bmp.height*k));
+  const x=c.getContext('2d');
+  if(!webp){x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height)}
+  x.drawImage(bmp,0,0,c.width,c.height);
+  const blob=await new Promise(r=>c.toBlob(r,webp?'image/webp':'image/jpeg',.82));
+  const ext={'image/webp':'webp','image/jpeg':'jpg','image/png':'png'}[blob.type];
+  if(!ext)throw 0;
+  const id=crypto.subtle?[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join(''):hex(32);
+  if(db)await write(s=>s.put(blob,id));
+  const slot=draft===owner&&draft.doc.slots.find(s=>s.id===slotId);
+  if(!slot)return;
+  blobs.set(id,blob);draft.doc.assets[id]={path:`images/${id}.${ext}`,mime:blob.type,bytes:blob.size};
+  change(()=>{if(slot.assetId&&slot.assetId!==id)delete slot.note;slot.assetId=id;sel=null});
+ }catch{alert('That picture could not be added. Your binder is unchanged.')}
+ finally{bmp?.close()}
+}
+
+// Minimal uncompressed zip
+const table=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
+const crc=d=>{let c=~0;for(const b of d)c=table[(c^b)&255]^(c>>>8);return~c>>>0};
+function zip(files){
+ const parts=[],dir=[];let off=0;
+ const head=a=>{const b=[];for(const [v,n] of a)for(let i=0;i<n;i++)b.push(v>>>(8*i)&255);return new Uint8Array(b)};
+ for(const [name,data] of files){
+  const nm=new TextEncoder().encode(name),c=[[20,2],[0,2],[0,2],[0,4],[crc(data),4],[data.length,4],[data.length,4],[nm.length,2],[0,2]];
+  parts.push(head([[0x04034b50,4],...c]),nm,data);
+  dir.push(head([[0x02014b50,4],[20,2],...c,[0,2],[0,2],[0,2],[0,4],[off,4]]),nm);
+  off+=30+nm.length+data.length}
+ const size=dir.reduce((n,p)=>n+p.length,0);
+ return new Blob([...parts,...dir,head([[0x06054b50,4],[0,4],[files.length,2],[files.length,2],[size,4],[off,4],[0,2]])]);
+}
+async function unzip(file){
+ const buf=await file.arrayBuffer(),v=new DataView(buf),out=new Map();
+ let e=buf.byteLength-22;while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
+ if(e<0)throw 0;
+ let o=v.getUint32(e+16,true),sum=0;
+ for(let i=v.getUint16(e+10,true);i>0;i--){
+  if(v.getUint32(o,true)!==0x02014b50)throw 0;
+  const m=v.getUint16(o+10,true),size=v.getUint32(o+20,true),full=v.getUint32(o+24,true),n=v.getUint16(o+28,true),at=v.getUint32(o+42,true);
+  const name=new TextDecoder().decode(new Uint8Array(buf,o+46,n));
+  sum+=full;if(sum>2e8||(m!==0&&m!==8))throw 0;
+  const start=at+30+v.getUint16(at+26,true)+v.getUint16(at+28,true);
+  let data=new Uint8Array(buf,start,size);
+  if(m===8){const r=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(),parts=[];let got=0;
+   for(;;){const x=await r.read();if(x.done)break;got+=x.value.length;if(got>full)throw 0;parts.push(x.value)}
+   data=new Uint8Array(await new Blob(parts).arrayBuffer())}
+  if(data.length!==full)throw 0;
+  out.set(name,data);o+=46+n+v.getUint16(o+30,true)+v.getUint16(o+32,true)}
+ return out;
+}
+
+const save=()=>locked(saveNow);
+async function saveNow(){$('status').textContent='Preparing your file...';
+ try{
+  const b=draft.doc.binder,next={...b,saveId:hex(8),history:[...b.history,b.saveId]};
+  let lost=0;
+  const slots=draft.doc.slots.map(s=>s.assetId&&!blobs.has(s.assetId)?(lost++,{...s,assetId:null}):s);
+  const ids=new Set(slots.map(s=>s.assetId).filter(Boolean));
+  const doc={...draft.doc,binder:next,slots,assets:Object.fromEntries([...ids].map(id=>[id,draft.doc.assets[id]]))};
+  const files=[['binder.json',new TextEncoder().encode(JSON.stringify(doc))]];
+  for(const id of ids)files.push([doc.assets[id].path,new Uint8Array(await blobs.get(id).arrayBuffer())]);
+  const a=document.createElement('a');a.href=URL.createObjectURL(zip(files));
+  a.download=(b.title.replace(/[^\w -]/g,'').trim()||'my-binder')+'.pokebinder';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),600000);
+  draft.doc.binder=next;draft.doc.slots=slots;draft.dirty=false;undo=null;await persist();await prune();
+  if(lost)alert(lost+' picture(s) were missing from browser storage and are now empty pockets.');
+ }catch{alert('Saving failed. Your binder is unchanged.');return false}
+ render();return true;
+}
+
+const ask=()=>new Promise(ok=>{const d=$('ask'),end=v=>{d.close();ok(v)};const buttons=on=>['bk','go','no'].forEach(i=>$(i).disabled=!on);$('bk').textContent='Download backup';
+ $('bk').onclick=async()=>{buttons(false);$('bk').textContent='Preparing backup...';const ok=await saveNow();buttons(true);$('bk').textContent=ok?'Download backup again':'Backup failed. Try again'};$('go').onclick=()=>end(true);$('no').onclick=()=>end(false);d.oncancel=e=>{e.preventDefault();if(!$('go').disabled)end(false)};d.showModal()});
+
+const open=file=>locked(()=>openNow(file));
+async function openNow(file){
+ let doc;const found=new Map();
+ try{
+  if(file.size>2e8)throw 0;
+  $('status').textContent='Opening your file...';
+  const z=await unzip(file);
+  doc=JSON.parse(new TextDecoder().decode(z.get('binder.json')));
+  const L=doc.layout,B=doc.binder,ids=new Set();
+  if(doc.schemaVersion!==1||!['3x3','4x3','4x4'].includes(L.columns+'x'+L.rows)||L.singleFirstPage!==true||typeof B.id!=='string'||typeof B.title!=='string'||typeof B.saveId!=='string'||!Array.isArray(B.history)||!doc.slots.length||doc.slots.length>5000)throw 0;
+  for(const s of doc.slots){
+   if(typeof s.id!=='string'||ids.has(s.id)||typeof s.label!=='string'||!['cover','contain'].includes(s.fit)||(s.note!==undefined&&typeof s.note!=='string'))throw 0;
+   ids.add(s.id);
+   if(s.assetId===null||found.has(s.assetId))continue;
+   if(!Object.hasOwn(doc.assets,s.assetId))throw 0;
+   const a=doc.assets[s.assetId];
+   if(!/^images\/[a-f0-9]+\.(webp|jpg|png)$/.test(a.path)||!['image/webp','image/jpeg','image/png'].includes(a.mime))throw 0;
+   const blob=new Blob([z.get(a.path).slice()],{type:a.mime});(await createImageBitmap(blob)).close();found.set(s.assetId,blob);
+   $('status').textContent=`Checking pictures: ${found.size}`}
+  for(const s of doc.slots)if(s.note!==undefined)s.note=s.note.slice(0,200);
+ }catch{alert('This is not a readable binder file. Your current binder is unchanged.');status();return}
+ const me=draft.doc.binder,them=doc.binder,same=me.id===them.id;
+ if(same&&me.saveId===them.saveId&&!draft.dirty){alert('This is the same save you already have open.');status();return}
+ const safe=!draft.dirty&&(!me.history.length||(same&&them.history.includes(me.saveId)));
+ if(!safe&&!await ask()){status();return}
+ // One transaction: either the whole new binder is stored or the old one stays
+ const next={doc,dirty:false};
+ if(db)try{await write(s=>{s.clear();for(const [id,b] of found)s.put(b,id);s.put(next,'draft')})}
+ catch{alert('Not enough browser storage to open this file. Your current binder is unchanged.');status();return}
+ reset(next,found);render();
+}
+function reset(next,found=new Map()){
+ for(const u of urls.values())URL.revokeObjectURL(u);urls.clear();blobs.clear();
+ found.forEach((b,id)=>blobs.set(id,b));draft=next;undo=sel=null;page=0;
+}
+
+const turn=d=>{const shown=pagesFor(page).filter(p=>p!==null);page=d<0?shown[0]-1:shown.at(-1)+1;render()};
+$('prev').onclick=()=>turn(-1);$('next').onclick=()=>turn(1);
+$('page').onchange=e=>{const n=parseInt(e.target.value);if(n)page=n-1;render()};
+$('grid').onchange=e=>{const [c,r]=e.target.value.split('x').map(Number),first=page*per();e.target.blur();change(()=>{Object.assign(draft.doc.layout,{columns:c,rows:r});page=Math.floor(first/(c*r))})};
+function doUndo(){if(!undo||busy)return;Object.assign(draft.doc,{slots:undo.slots,layout:undo.layout});draft.dirty=undo.dirty;page=undo.page;undo=sel=null;persist();render()}
+$('undo').onclick=doUndo;$('save').onclick=save;$('load').onclick=()=>$('fileIn').click();
+$('clear').onclick=()=>locked(async()=>{if(!confirm('Erase the binder stored in this browser? Save a binder file first if you want to keep it.'))return;if(db)try{await write(t=>t.clear())}catch{alert('Could not clear the draft.');return}reset(fresh())});
+$('imgIn').onchange=e=>{addImage(sel,e.target.files[0]);e.target.value=''};
+$('fileIn').onchange=e=>{if(e.target.files[0])open(e.target.files[0]);e.target.value=''};
+addEventListener('paste',e=>{if(busy||/INPUT|SELECT/.test(e.target.tagName))return;const f=e.clipboardData.files[0];if(f&&sel)addImage(sel,f)});
+addEventListener('keydown',e=>{
+ if(busy||$('ask').open)return;
+ if(/INPUT|SELECT/.test(e.target.tagName))return;
+ if(e.key==='ArrowLeft')turn(-1);else if(e.key==='ArrowRight')turn(1);
+ else if(e.key==='Escape'){sel=null;render()}
+ else if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'){e.preventDefault();doUndo()}});
+narrow.onchange=()=>{if(!busy)render()};addEventListener('scroll',hideTip,true);addEventListener('resize',hideTip);
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
+addEventListener('beforeunload',e=>{if(pending||busy||(draft.dirty&&(!db||saveFail)))e.preventDefault()});
+locked(init);
+</script></body></html>
