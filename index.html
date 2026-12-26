@@ -6,7 +6,8 @@
 :root{color-scheme:dark}
 body{margin:0;background:#14171f;color:#eef1f6;font:14px system-ui,sans-serif}
 header,#bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px;align-items:center;justify-content:center;background:#1e2330}
-#bar{background:#22304a;min-height:34px}
+#bar{background:#22304a;min-height:34px;position:sticky;top:0;z-index:2}
+details{max-width:520px;margin:0 auto;padding:8px 14px;color:#9aa5bd}
 button,select,input{font:inherit;color:inherit;background:#2b3344;border:1px solid #46516a;border-radius:6px;padding:6px 10px}
 button:disabled{opacity:.4}
 #page{width:56px}
@@ -31,11 +32,12 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 </header>
 <dialog id="ask"><p>Opening this file replaces the binder on screen, which may hold work the file does not have.</p><button id="bk">Download backup</button> <button id="go">Replace binder</button> <button id="no">Cancel</button></dialog>
 <div id="tip" hidden></div><div id="bar"></div><main id="view"></main><footer id="status"></footer>
+<details><summary>Can't copy or paste a picture?</summary><p>Some websites block copying or only offer a small preview.</p><p><b>Save the picture</b> to your device if the site allows it, then use Add picture.</p><p><b>Otherwise take a screenshot</b>, crop it to the card's edges, then use Add picture. On iPhone you can also choose "Copy and Delete" after cropping, then Paste picture.</p></details>
 <script>
 const $=id=>document.getElementById(id);
 const hex=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>b.toString(16).padStart(2,'0')).join('');
 const fresh=()=>({dirty:false,doc:{schemaVersion:1,binder:{id:hex(16),title:'My Ideal 1025 Binder',saveId:hex(8),history:[]},layout:{columns:4,rows:3,singleFirstPage:true},assets:{},slots:Array.from({length:1025},(_,i)=>({id:'s_'+hex(6),kind:'pokemon',dex:i+1,label:'',assetId:null,fit:'contain'}))}});
-let draft=fresh(),page=0,sel=null,undo=null,db=null;
+let auto=false,draft=fresh(),page=0,sel=null,undo=null,db=null;
 const blobs=new Map(),urls=new Map(),narrow=matchMedia('(max-width:800px)');
 const per=()=>draft.doc.layout.columns*draft.doc.layout.rows;
 const total=()=>Math.ceil(draft.doc.slots.length/per());
@@ -100,7 +102,7 @@ function render(){
    const u=s.assetId&&url(s.assetId);
    if(u){used.add(s.assetId);const i=new Image();i.src=u;i.alt='';i.style.objectFit=s.fit;b.append(i)}
    else{const t=document.createElement('span');t.textContent=name;b.append(t)}
-   b.onclick=()=>{if(held){held=false;return}if(!sel||sel===s.id){sel=sel?null:s.id;render()}else swap(sel,s.id)};
+   b.onclick=()=>{if(held){held=false;return}if(!sel||sel===s.id||auto){sel=sel===s.id?null:s.id;auto=false;render()}else swap(sel,s.id)};
    b.ondragover=e=>{e.preventDefault();b.classList.add('over')};b.ondragleave=()=>b.classList.remove('over');
    b.ondrop=e=>{e.preventDefault();b.classList.remove('over');const f=e.dataTransfer.files[0];f?addImage(s.id,f):alert('Save that picture to your computer first, then drag the saved file.')};
    g.append(b)}
@@ -129,6 +131,7 @@ function renderBar(){
   note.oninput=()=>{keep('note');s.note=note.value;draft.dirty=true;persist();status()};
  bar.replaceChildren(where,n,note,btn(s.assetId?'Replace picture':'Add picture',()=>$('imgIn').click()));
  if(s.assetId)bar.append(btn(s.fit==='cover'?'Show whole picture':'Fill pocket',()=>change(()=>s.fit=s.fit==='cover'?'contain':'cover')),btn('Remove picture',()=>change(()=>{s.assetId=null;delete s.note})));
+ if(navigator.clipboard?.read)bar.append(btn('Paste picture',()=>pastePicture(s.id)));
  if(!pagesFor(page).includes(at))bar.append(btn('Go to it',()=>{page=at;render()}));
  bar.append(btn('Cancel',()=>{sel=null;render()}),'or click another pocket to swap');
 }
@@ -155,9 +158,19 @@ async function addPicture(slotId,file){
   const slot=draft===owner&&draft.doc.slots.find(s=>s.id===slotId);
   if(!slot)return;
   blobs.set(id,blob);draft.doc.assets[id]={path:`images/${id}.${ext}`,mime:blob.type,bytes:blob.size};
-  change(()=>{if(slot.assetId&&slot.assetId!==id)delete slot.note;slot.assetId=id;sel=null});
+  change(()=>{if(slot.assetId&&slot.assetId!==id)delete slot.note;slot.assetId=id;
+   const i=draft.doc.slots.indexOf(slot),next=draft.doc.slots[i+1];auto=true;sel=slot.id;
+   if(next&&!next.assetId){sel=next.id;const at=Math.floor((i+1)/per());if(!pagesFor(page).includes(at))page=at}});
  }catch{alert('That picture could not be added. Your binder is unchanged.')}
  finally{bmp?.close()}
+}
+
+const help=' Save or screenshot the picture, then use Add picture.';
+async function pastePicture(slotId){
+ let items;
+ try{items=await navigator.clipboard.read()}catch{alert('Pasting was not allowed, or there is nothing to paste.'+help);return}
+ for(const item of items){const type=item.types.find(t=>t.startsWith('image/'));if(type)return addImage(slotId,await item.getType(type))}
+ alert('There is no picture on the clipboard, perhaps only a link.'+help)
 }
 
 // Minimal uncompressed zip
