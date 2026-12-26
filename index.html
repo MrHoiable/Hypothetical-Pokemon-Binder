@@ -18,6 +18,7 @@ main{display:flex;gap:14px;justify-content:center;padding:14px}
 .pk img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .pk.over{outline:3px dashed #7cc4ff}dialog{background:#1e2330;color:#eef1f6;border:1px solid #46516a;border-radius:10px;max-width:360px}
 #tip{position:fixed;z-index:5;max-width:220px;background:#1e2330;border:1px solid #46516a;border-radius:6px;padding:6px 10px;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none}
+.pk{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .pk.sel{outline:3px solid #ffcb3d}
 .pk span{pointer-events:none;display:block;font-size:11px;overflow-wrap:anywhere;color:#aab4ca}
 footer{text-align:center;color:#9aa5bd;padding:8px}
@@ -92,11 +93,14 @@ function render(){
   const g=document.createElement('div');g.className='grid';g.style.gridTemplateColumns=`repeat(${layout.columns},minmax(0,1fr))`;
   for(const s of slots.slice(p*per(),(p+1)*per())){
    const b=document.createElement('button');b.className='pk'+(s.id===sel?' sel':'');
-   const name=title(s);b.dataset.id=s.id;b.onpointerenter=e=>{if(e.pointerType==='mouse')showTip(b,s)};b.onpointerleave=hideTip;b.onfocus=()=>{if(b.matches(':focus-visible'))showTip(b,s)};b.onblur=hideTip;b.setAttribute('aria-label',name);
+   const name=title(s);b.dataset.id=s.id;b.onpointerenter=e=>{if(e.pointerType==='mouse')showTip(b,s)};b.onpointerleave=e=>{clearTimeout(timer);if(e.pointerType==='mouse')hideTip()};
+   let timer,held=false;
+   b.onpointerdown=e=>{held=false;if(e.pointerType!=='mouse'&&s.note?.trim())timer=setTimeout(()=>{held=true;showTip(b,s)},450)};
+   b.onpointerup=b.onpointercancel=()=>clearTimeout(timer);b.oncontextmenu=e=>e.preventDefault();b.onfocus=()=>{if(b.matches(':focus-visible'))showTip(b,s)};b.onblur=hideTip;b.setAttribute('aria-label',name);
    const u=s.assetId&&url(s.assetId);
    if(u){used.add(s.assetId);const i=new Image();i.src=u;i.alt='';i.style.objectFit=s.fit;b.append(i)}
    else{const t=document.createElement('span');t.textContent=name;b.append(t)}
-   b.onclick=()=>{if(!sel||sel===s.id){sel=sel?null:s.id;render()}else swap(sel,s.id)};
+   b.onclick=()=>{if(held){held=false;return}if(!sel||sel===s.id){sel=sel?null:s.id;render()}else swap(sel,s.id)};
    b.ondragover=e=>{e.preventDefault();b.classList.add('over')};b.ondragleave=()=>b.classList.remove('over');
    b.ondrop=e=>{e.preventDefault();b.classList.remove('over');const f=e.dataTransfer.files[0];f?addImage(s.id,f):alert('Save that picture to your computer first, then drag the saved file.')};
    g.append(b)}
@@ -267,5 +271,6 @@ addEventListener('keydown',e=>{
 narrow.onchange=()=>{if(!busy)render()};addEventListener('scroll',hideTip,true);addEventListener('resize',hideTip);
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
 addEventListener('beforeunload',e=>{if(pending||busy||(draft.dirty&&(!db||saveFail)))e.preventDefault()});
+addEventListener('pointerdown',hideTip,true);
 locked(init);
 </script></body></html>
