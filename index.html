@@ -30,6 +30,11 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 #pbox{min-height:90px;border:2px dashed #7cc4ff;border-radius:8px;padding:10px;overflow:hidden}
 #pbox img{max-width:100%;max-height:120px}
 @media (max-height:500px){#bar{position:static}}
+@media (orientation:landscape){
+.phone .pg{max-width:calc((100vh - 90px)*2.15 + 40px)!important;max-width:calc((100svh - 90px)*2.15 + 40px)!important}
+.phone #nav{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom))}
+.phone #nav button{padding:6px}
+}
 </style></head><body>
 <header>
 <button id="prev">Previous</button><span>Page <input id="page" inputmode="numeric" aria-label="Page"> of <b id="total"></b></span><button id="next">Next</button>
@@ -87,7 +92,7 @@ function change(fn){
 
 function url(id){if(!urls.has(id)&&blobs.has(id))urls.set(id,URL.createObjectURL(blobs.get(id)));return urls.get(id)}
 // Spread 0 is page 1 alone on the right
-function pagesFor(p){if(narrow.matches)return[p];if(p===0)return[null,0];const l=p%2?p:p-1;return[l,l+1<total()?l+1:null]}
+function pagesFor(p){if(narrow.matches||phone)return[p];if(p===0)return[null,0];const l=p%2?p:p-1;return[l,l+1<total()?l+1:null]}
 
 // Hover box sits above the card (below if there is no room) so the artwork stays visible
 function showTip(el,s){if(!s.note?.trim())return;const t=$('tip');t.textContent=title(s)+'\n'+s.note;t.hidden=false;t.style.left=t.style.top='0px';
@@ -186,7 +191,7 @@ async function addPicture(slotId,file){
   const slot=draft===owner&&draft.doc.slots.find(s=>s.id===slotId);
   if(!slot)return;
   blobs.set(id,blob);draft.doc.assets[id]={path:`images/${id}.${ext}`,mime:blob.type,bytes:blob.size};
-  change(()=>{if(slot.assetId&&slot.assetId!==id)delete slot.note;slot.assetId=id;
+  change(()=>{if(slot.assetId&&slot.assetId!==id){delete slot.note;slot.fit='contain'}slot.assetId=id;
    const i=draft.doc.slots.indexOf(slot),next=draft.doc.slots[i+1];auto=true;sel=slot.id;
    if(next&&!next.assetId){sel=next.id;const at=Math.floor((i+1)/per());if(!pagesFor(page).includes(at))page=at}});
  }catch{alert('That picture could not be added. Your binder is unchanged.')}
@@ -332,6 +337,6 @@ addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.
 addEventListener('beforeunload',e=>{if(pending||busy||(draft.dirty&&(!db||saveFail)))e.preventDefault()});
 if(matchMedia('(pointer:coarse)').matches)$('fileIn').accept='application/octet-stream';
 addEventListener('pointerdown',hideTip,true);
-$('grid').hidden=phone;
+$('grid').hidden=phone;document.body.classList.toggle('phone',phone);
 locked(init);
 </script></body></html>
