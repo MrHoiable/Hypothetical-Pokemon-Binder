@@ -184,7 +184,7 @@ async function pastePicture(slotId){
  let items;
  try{items=await navigator.clipboard.read()}catch{alert('Pasting was not allowed, or there is nothing to paste.'+help);return}
  for(const item of items){const type=item.types.find(t=>t.startsWith('image/'));if(type)return addImage(slotId,await item.getType(type))}
- alert('There is no picture on the clipboard, perhaps only a link.'+help)
+ alert('No picture found on the clipboard. It holds: '+(items.flatMap(i=>i.types).join(', ')||'nothing')+'.'+help)
 }
 
 // Minimal uncompressed zip
@@ -291,6 +291,7 @@ $('camIn').onchange=$('imgIn').onchange;
 $('prev2').onclick=()=>turn(-1);$('next2').onclick=()=>turn(1);
 let from=null;
 $('view').addEventListener('touchstart',e=>{from=e.touches.length===1?e.touches[0]:null},{passive:true});
+$('view').addEventListener('touchmove',e=>{if(!from)return;const t=e.touches[0];if(Math.abs(t.clientX-from.clientX)>Math.abs(t.clientY-from.clientY)&&e.cancelable)e.preventDefault()},{passive:false});
 $('view').addEventListener('touchend',e=>{if(!from)return;const t=e.changedTouches[0],dx=t.clientX-from.clientX,dy=t.clientY-from.clientY;from=null;
  if(Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(dy)&&!$(dx<0?'next':'prev').disabled)turn(dx<0?1:-1)});
 $('fileIn').onchange=e=>{if(e.target.files[0])open(e.target.files[0]);e.target.value=''};
