@@ -27,6 +27,8 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 #nav{display:none;position:sticky;bottom:0;z-index:2;justify-content:space-between;align-items:center;background:#1e2330;padding:8px 14px calc(8px + env(safe-area-inset-bottom))}
 #nav button{min-width:96px;padding:10px}
 @media (max-width:800px),(pointer:coarse){#nav{display:flex}}
+#pbox{min-height:90px;border:2px dashed #7cc4ff;border-radius:8px;padding:10px;overflow:hidden}
+#pbox img{max-width:100%;max-height:120px}
 </style></head><body>
 <header>
 <button id="prev">Previous</button><span>Page <input id="page" inputmode="numeric" aria-label="Page"> of <b id="total"></b></span><button id="next">Next</button>
@@ -35,6 +37,7 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 <input id="imgIn" type="file" accept="image/jpeg,image/png,image/webp" hidden><input id="fileIn" type="file" hidden>
 </header>
 <dialog id="ask"><p>Opening this file replaces the binder on screen, which may hold work the file does not have.</p><button id="bk">Download backup</button> <button id="go">Replace binder</button> <button id="no">Cancel</button></dialog>
+<dialog id="pdlg"><p>Press and hold in the box below, then choose <b>Paste</b>.</p><div id="pbox" contenteditable="true" inputmode="none" aria-label="Paste box"></div><p id="pmsg"></p><button id="pclose">Close</button></dialog>
 <div id="tip" hidden></div><div id="bar"></div><main id="view"></main><nav id="nav"><button id="prev2">‹ Previous</button><span id="at"></span><button id="next2">Next ›</button></nav>
 <input id="camIn" type="file" accept="image/*" capture="environment" hidden><footer id="status"></footer>
 <details><summary>Can't copy or paste a picture?</summary><p>Some websites block copying or only offer a small preview.</p><p><b>Save the picture</b> to your device if the site allows it, then use Add picture.</p><p><b>Otherwise take a screenshot</b>, crop it to the card's edges, then use Add picture. On iPhone you can also choose "Copy and Delete" after cropping, then Paste picture.</p></details>
@@ -44,7 +47,8 @@ const hex=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>b.toString(16
 const fresh=()=>({dirty:false,doc:{schemaVersion:1,binder:{id:hex(16),title:'My Ideal 1025 Binder',saveId:hex(8),history:[]},layout:{columns:4,rows:3,singleFirstPage:true},assets:{},slots:Array.from({length:1025},(_,i)=>({id:'s_'+hex(6),kind:'pokemon',dex:i+1,label:'',assetId:null,fit:'contain'}))}});
 let auto=false,draft=fresh(),page=0,sel=null,undo=null,db=null;
 const blobs=new Map(),urls=new Map(),narrow=matchMedia('(max-width:800px)');
-const per=()=>draft.doc.layout.columns*draft.doc.layout.rows;
+const phone=matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<600;
+const per=()=>phone?9:draft.doc.layout.columns*draft.doc.layout.rows;
 const total=()=>Math.ceil(draft.doc.slots.length/per());
 
 // Browser draft storage
@@ -95,10 +99,10 @@ function render(){
  const {layout,slots}=draft.doc,used=new Set();
  $('view').replaceChildren(...pagesFor(page).map(p=>{
   const box=document.createElement('section');box.className='pg';
-  box.style.maxWidth=`calc(min(600px,60vh)*${layout.columns}/3)`;
+  box.style.maxWidth=`calc(min(600px,60vh)*${phone?3:layout.columns}/3)`;
   const h=document.createElement('h2');h.textContent=p===null?'Inside cover':'Page '+(p+1);box.append(h);
   if(p===null)return box;
-  const g=document.createElement('div');g.className='grid';g.style.gridTemplateColumns=`repeat(${layout.columns},minmax(0,1fr))`;
+  const g=document.createElement('div');g.className='grid';g.style.gridTemplateColumns=`repeat(${phone?3:layout.columns},minmax(0,1fr))`;
   for(const s of slots.slice(p*per(),(p+1)*per())){
    const b=document.createElement('button');b.className='pk'+(s.id===sel?' sel':'');
    const name=title(s);b.dataset.id=s.id;b.onpointerenter=e=>{if(e.pointerType==='mouse')showTip(b,s)};b.onpointerleave=e=>{clearTimeout(timer);if(e.pointerType==='mouse')hideTip()};
@@ -179,12 +183,20 @@ async function addPicture(slotId,file){
  finally{bmp?.close()}
 }
 
-const help=' Save or screenshot the picture, then use Add picture.';
+let pasteSlot=null;
 async function pastePicture(slotId){
- let items;
- try{items=await navigator.clipboard.read()}catch{alert('Pasting was not allowed, or there is nothing to paste.'+help);return}
- for(const item of items){const type=item.types.find(t=>t.startsWith('image/'));if(type)return addImage(slotId,await item.getType(type))}
- alert('No picture found on the clipboard. It holds: '+(items.flatMap(i=>i.types).join(', ')||'nothing')+'.'+help)
+ try{for(const item of await navigator.clipboard.read()){const type=item.types.find(t=>t.startsWith('image/'));if(type)return addImage(slotId,await item.getType(type))}}catch{}
+ pasteSlot=slotId;$('pbox').textContent='';$('pmsg').textContent='';$('pdlg').showModal()
+}
+function useBoxPicture(file){$('pdlg').close();addImage(pasteSlot,file)}
+const noPicture=()=>{$('pbox').textContent='';$('pmsg').textContent='No picture came through. Close this, save or screenshot the picture, then use Add picture.'};
+function boxPaste(e){
+ e.stopPropagation();
+ const f=[...e.clipboardData.files].find(f=>f.type.startsWith('image/'));
+ if(f){e.preventDefault();return useBoxPicture(f)}
+ // some phones put the picture straight into the box instead
+ setTimeout(async()=>{const img=$('pbox').querySelector('img');if(!img)return noPicture();
+  try{const blob=await(await fetch(img.src)).blob();if(!blob.type.startsWith('image/'))throw 0;useBoxPicture(blob)}catch{noPicture()}},100)
 }
 
 // Minimal uncompressed zip
@@ -287,6 +299,7 @@ function doUndo(){if(!undo||busy)return;Object.assign(draft.doc,{slots:undo.slot
 $('undo').onclick=doUndo;$('save').onclick=save;$('load').onclick=()=>$('fileIn').click();
 $('clear').onclick=()=>locked(async()=>{if(!confirm('Erase the binder stored in this browser? Save a binder file first if you want to keep it.'))return;if(db)try{await write(t=>t.clear())}catch{alert('Could not clear the draft.');return}reset(fresh())});
 $('imgIn').onchange=e=>{addImage(sel,e.target.files[0]);e.target.value=''};
+$('pbox').addEventListener('paste',boxPaste);$('pclose').onclick=()=>$('pdlg').close();
 $('camIn').onchange=$('imgIn').onchange;
 $('prev2').onclick=()=>turn(-1);$('next2').onclick=()=>turn(1);
 let from=null;
@@ -307,5 +320,6 @@ addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.
 addEventListener('beforeunload',e=>{if(pending||busy||(draft.dirty&&(!db||saveFail)))e.preventDefault()});
 if(matchMedia('(pointer:coarse)').matches)$('fileIn').accept='application/octet-stream';
 addEventListener('pointerdown',hideTip,true);
+$('grid').hidden=phone;
 locked(init);
 </script></body></html>
