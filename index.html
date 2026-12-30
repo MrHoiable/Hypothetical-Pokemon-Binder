@@ -35,6 +35,12 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 .phone #nav{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom))}
 .phone #nav button{padding:6px}
 }
+.tablet #bar{min-height:76px;align-content:center}
+.tablet #bar button{padding:5px 9px}
+@media (orientation:landscape){.tablet #nav{display:none}}
+.tablet #bar input{width:110px}
+.tablet #bar input[aria-label=Note]{width:170px}
+.tablet #bar span{display:none}
 </style></head><body>
 <header>
 <button id="prev">Previous</button><span>Page <input id="page" inputmode="numeric" aria-label="Page"> of <b id="total"></b></span><button id="next">Next</button>
@@ -56,11 +62,13 @@ const blobs=new Map(),urls=new Map(),narrow=matchMedia('(max-width:800px)');
 const phone=matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<600;
 // Tablets: one page upright, two sideways, always sized so a whole page fits on screen
 const tablet=matchMedia('(pointer:coarse)').matches&&!phone;
-const upright=()=>screen.orientation?screen.orientation.type.startsWith('portrait'):innerHeight>innerWidth;
+let tall=innerHeight>innerWidth,stale=false;
+const upright=()=>tall;
+const typing=()=>document.activeElement?.tagName==='INPUT'||!!document.activeElement?.isContentEditable;
 function fit(){
  if(!tablet)return;
- const {columns:c,rows:r}=draft.doc.layout,room=innerHeight-document.querySelector('header').offsetHeight-$('nav').offsetHeight-84;
- const card=(room-44-6*(r-1))/r,width=Math.max(240,Math.floor(card*63/88*c+6*(c-1)));
+ const {columns:c,rows:r}=draft.doc.layout,room=innerHeight-document.querySelector('header').offsetHeight-$('nav').offsetHeight-$('bar').offsetHeight-28;
+ const card=(room-44-6*(r-1))/r,width=Math.max(150,Math.floor(card*63/88*c+6*(c-1)));
  for(const e of document.querySelectorAll('.pg'))e.style.maxWidth=width+'px';
 }
 const per=()=>phone?9:draft.doc.layout.columns*draft.doc.layout.rows;
@@ -72,7 +80,7 @@ let pending=0,saveFail=false,busy=false;
 const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error)});
 async function write(fn){const t=db.transaction('kv','readwrite');try{fn(t.objectStore('kv'))}catch(e){t.abort();throw e}await done(t)}
 function lock(on){busy=on;if(on)hideTip();for(const e of document.querySelectorAll('header,#bar,#view,#nav'))e.inert=on}
-async function locked(fn){if(busy)return;lock(true);try{await fn()}finally{lock(false);render()}}
+async function locked(fn){if(busy)return;lock(true);try{await fn()}finally{lock(false);render();turned()}}
 async function persist(){if(!db)return;pending++;try{await write(s=>s.put(draft,'draft'));saveFail=false}catch{saveFail=true}pending--;status()}
 const used=()=>new Set(draft.doc.slots.map(s=>s.assetId).filter(Boolean));
 // Only call when there is no undo step that could need an old picture
@@ -168,7 +176,7 @@ function renderBar(){
  const fit=btn(s.fit==='cover'?'Show whole picture':'Fill pocket',()=>change(()=>s.fit=s.fit==='cover'?'contain':'cover'));fit.hidden=true;
  const src=s.assetId&&url(s.assetId);
  if(shapes.has(s.assetId))fit.hidden=shapes.get(s.assetId);
- else if(src){const probe=new Image();probe.onload=()=>fit.hidden=cardShaped(probe);probe.src=src}
+ else if(src){const probe=new Image();probe.onload=()=>{fit.hidden=cardShaped(probe);window.dispatchEvent(new Event('resize'))};probe.src=src}
  if(s.assetId)bar.append(fit,btn('Remove picture',()=>change(()=>{s.assetId=null;s.fit='contain';delete s.note})));
  if(matchMedia('(pointer:coarse)').matches)bar.append(btn('Take photo',()=>$('camIn').click()));
  if(navigator.clipboard?.read)bar.append(btn('Paste picture',()=>pastePicture(s.id)));
@@ -341,17 +349,19 @@ addEventListener('keydown',e=>{
  if(e.key==='ArrowLeft')turn(-1);else if(e.key==='ArrowRight')turn(1);
  else if(e.key==='Escape'){sel=null;render()}
  else if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'){e.preventDefault();doUndo()}});
-narrow.onchange=()=>{if(!busy)render()};addEventListener('scroll',hideTip,true);addEventListener('resize',hideTip);
+narrow.onchange=()=>{if(busy||typing())stale=true;else render()};addEventListener('scroll',hideTip,true);addEventListener('resize',hideTip);
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
 addEventListener('beforeunload',e=>{if(pending||busy||(draft.dirty&&(!db||saveFail)))e.preventDefault()});
 if(matchMedia('(pointer:coarse)').matches)$('fileIn').accept='application/octet-stream';
 addEventListener('pointerdown',hideTip,true);
 $('grid').hidden=phone;document.body.classList.toggle('phone',phone);
-let wasUpright=upright();
 function turned(){
- if(!tablet||busy||document.activeElement?.tagName==='INPUT')return;
- if(upright()!==wasUpright){wasUpright=upright();render()}else fit();
+ if(busy||typing())return;
+ const t=innerHeight>innerWidth,flipped=t!==tall;tall=t;
+ if(stale||(tablet&&flipped)){stale=false;render()}else fit();
 }
 addEventListener('resize',turned);screen.orientation?.addEventListener('change',turned);
+addEventListener('focusout',()=>setTimeout(turned,300));
+document.body.classList.toggle('tablet',tablet);
 locked(init);
 </script></body></html>
