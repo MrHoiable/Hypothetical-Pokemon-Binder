@@ -35,12 +35,10 @@ footer{text-align:center;color:#9aa5bd;padding:8px}
 .phone #nav{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom))}
 .phone #nav button{padding:6px}
 }
-.tablet #bar{min-height:76px;align-content:center}
-.tablet #bar button{padding:5px 9px}
-@media (orientation:landscape){.tablet #nav{display:none}}
-.tablet #bar input{width:110px}
-.tablet #bar input[aria-label=Note]{width:170px}
-.tablet #bar span{display:none}
+.tablet .pg{max-width:600px!important}
+@media (orientation:portrait){
+.tablet .pg{max-width:max(320px,calc((100vh - 240px)*var(--shape)))!important;max-width:max(320px,calc((100svh - 240px)*var(--shape)))!important}
+}
 </style></head><body>
 <header>
 <button id="prev">Previous</button><span>Page <input id="page" inputmode="numeric" aria-label="Page"> of <b id="total"></b></span><button id="next">Next</button>
@@ -65,12 +63,6 @@ const tablet=matchMedia('(pointer:coarse)').matches&&!phone;
 let tall=innerHeight>innerWidth,stale=false;
 const upright=()=>tall;
 const typing=()=>document.activeElement?.tagName==='INPUT'||!!document.activeElement?.isContentEditable;
-function fit(){
- if(!tablet)return;
- const {columns:c,rows:r}=draft.doc.layout,room=innerHeight-document.querySelector('header').offsetHeight-$('nav').offsetHeight-$('bar').offsetHeight-28;
- const card=(room-44-6*(r-1))/r,width=Math.max(150,Math.floor(card*63/88*c+6*(c-1)));
- for(const e of document.querySelectorAll('.pg'))e.style.maxWidth=width+'px';
-}
 const per=()=>phone?9:draft.doc.layout.columns*draft.doc.layout.rows;
 const total=()=>Math.ceil(draft.doc.slots.length/per());
 
@@ -124,6 +116,7 @@ function render(){
  $('view').replaceChildren(...pagesFor(page).map(p=>{
   const box=document.createElement('section');box.className='pg';
   box.style.maxWidth=`calc(min(600px,60vh)*${phone?3:layout.columns}/3)`;
+  box.style.setProperty('--shape',(phone?1:layout.columns/layout.rows)*63/88);
   const h=document.createElement('h2');h.textContent=p===null?'Inside cover':'Page '+(p+1);box.append(h);
   if(p===null)return box;
   const g=document.createElement('div');g.className='grid';g.style.gridTemplateColumns=`repeat(${phone?3:layout.columns},minmax(0,1fr))`;
@@ -153,7 +146,7 @@ function render(){
  const shown=pagesFor(page).filter(p=>p!==null);$('prev').disabled=shown[0]===0;$('next').disabled=shown.at(-1)>=total()-1;
  renderBar();
  $('prev2').disabled=$('prev').disabled;$('next2').disabled=$('next').disabled;$('at').textContent=(shown.length>1?`Pages ${shown[0]+1}–${shown[1]+1}`:`Page ${shown[0]+1}`)+` of ${total()}`;
- status();fit();
+ status();
 }
 const cardShaped=i=>Math.abs(i.naturalWidth/i.naturalHeight*88/63-1)<.06;
 const shapes=new Map(),warm=new Map();
@@ -176,7 +169,7 @@ function renderBar(){
  const fit=btn(s.fit==='cover'?'Show whole picture':'Fill pocket',()=>change(()=>s.fit=s.fit==='cover'?'contain':'cover'));fit.hidden=true;
  const src=s.assetId&&url(s.assetId);
  if(shapes.has(s.assetId))fit.hidden=shapes.get(s.assetId);
- else if(src){const probe=new Image();probe.onload=()=>{fit.hidden=cardShaped(probe);window.dispatchEvent(new Event('resize'))};probe.src=src}
+ else if(src){const probe=new Image();probe.onload=()=>{fit.hidden=cardShaped(probe)};probe.src=src}
  if(s.assetId)bar.append(fit,btn('Remove picture',()=>change(()=>{s.assetId=null;s.fit='contain';delete s.note})));
  if(matchMedia('(pointer:coarse)').matches)bar.append(btn('Take photo',()=>$('camIn').click()));
  if(navigator.clipboard?.read)bar.append(btn('Paste picture',()=>pastePicture(s.id)));
@@ -358,7 +351,7 @@ $('grid').hidden=phone;document.body.classList.toggle('phone',phone);
 function turned(){
  if(busy||typing())return;
  const t=innerHeight>innerWidth,flipped=t!==tall;tall=t;
- if(stale||(tablet&&flipped)){stale=false;render()}else fit();
+ if(stale||(tablet&&flipped)){stale=false;render()}
 }
 addEventListener('resize',turned);screen.orientation?.addEventListener('change',turned);
 addEventListener('focusout',()=>setTimeout(turned,300));
