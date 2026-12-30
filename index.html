@@ -54,6 +54,15 @@ const fresh=()=>({dirty:false,doc:{schemaVersion:1,binder:{id:hex(16),title:'My 
 let auto=false,draft=fresh(),page=0,sel=null,undo=null,db=null;
 const blobs=new Map(),urls=new Map(),narrow=matchMedia('(max-width:800px)');
 const phone=matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<600;
+// Tablets: one page upright, two sideways, always sized so a whole page fits on screen
+const tablet=matchMedia('(pointer:coarse)').matches&&!phone;
+const upright=()=>screen.orientation?screen.orientation.type.startsWith('portrait'):innerHeight>innerWidth;
+function fit(){
+ if(!tablet)return;
+ const {columns:c,rows:r}=draft.doc.layout,room=innerHeight-document.querySelector('header').offsetHeight-$('nav').offsetHeight-84;
+ const card=(room-44-6*(r-1))/r,width=Math.max(240,Math.floor(card*63/88*c+6*(c-1)));
+ for(const e of document.querySelectorAll('.pg'))e.style.maxWidth=width+'px';
+}
 const per=()=>phone?9:draft.doc.layout.columns*draft.doc.layout.rows;
 const total=()=>Math.ceil(draft.doc.slots.length/per());
 
@@ -92,7 +101,7 @@ function change(fn){
 
 function url(id){if(!urls.has(id)&&blobs.has(id))urls.set(id,URL.createObjectURL(blobs.get(id)));return urls.get(id)}
 // Spread 0 is page 1 alone on the right
-function pagesFor(p){if(narrow.matches||phone)return[p];if(p===0)return[null,0];const l=p%2?p:p-1;return[l,l+1<total()?l+1:null]}
+function pagesFor(p){if(narrow.matches||phone||(tablet&&upright()))return[p];if(p===0)return[null,0];const l=p%2?p:p-1;return[l,l+1<total()?l+1:null]}
 
 // Hover box sits above the card (below if there is no room) so the artwork stays visible
 function showTip(el,s){if(!s.note?.trim())return;const t=$('tip');t.textContent=title(s)+'\n'+s.note;t.hidden=false;t.style.left=t.style.top='0px';
@@ -136,7 +145,7 @@ function render(){
  const shown=pagesFor(page).filter(p=>p!==null);$('prev').disabled=shown[0]===0;$('next').disabled=shown.at(-1)>=total()-1;
  renderBar();
  $('prev2').disabled=$('prev').disabled;$('next2').disabled=$('next').disabled;$('at').textContent=(shown.length>1?`Pages ${shown[0]+1}–${shown[1]+1}`:`Page ${shown[0]+1}`)+` of ${total()}`;
- status();
+ status();fit();
 }
 const cardShaped=i=>Math.abs(i.naturalWidth/i.naturalHeight*88/63-1)<.06;
 const shapes=new Map(),warm=new Map();
@@ -338,5 +347,11 @@ addEventListener('beforeunload',e=>{if(pending||busy||(draft.dirty&&(!db||saveFa
 if(matchMedia('(pointer:coarse)').matches)$('fileIn').accept='application/octet-stream';
 addEventListener('pointerdown',hideTip,true);
 $('grid').hidden=phone;document.body.classList.toggle('phone',phone);
+let wasUpright=upright();
+function turned(){
+ if(!tablet||busy||document.activeElement?.tagName==='INPUT')return;
+ if(upright()!==wasUpright){wasUpright=upright();render()}else fit();
+}
+addEventListener('resize',turned);screen.orientation?.addEventListener('change',turned);
 locked(init);
 </script></body></html>
